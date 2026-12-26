@@ -33,10 +33,9 @@ DEFAULT_SLURM_TEMPLATE = """#!/bin/bash
 #SBATCH --ntasks-per-node={tasks_per_node}
 #SBATCH --cpus-per-task={cpus_per_task}
 #SBATCH --mem={memory}
-#SBATCH --gres=gpu:{gpus}
-#SBATCH --time={time}
-#SBATCH -o {report_dir}/%j.out
-#SBATCH -e {report_dir}/%j.err
+{gpu_line}#SBATCH --time={time}
+#SBATCH -o {stdout_path}
+#SBATCH -e {stderr_path}
 {job_name_line}{nodelist_option}{exclude_option}
 
 # SLURM Environment Variables
@@ -97,7 +96,7 @@ class JobConfig:
             return "Interactive shell"
         if not self.command:
             return "<no command provided>"
-        return " ".join(self.command)
+        return shlex.join(self.command)
 
     def command_for_script(self) -> str:
         if not self.command:
@@ -262,10 +261,34 @@ def query_partition_resources() -> Dict[str, PartitionInfo]:
             )
     return partitions
 
+def validate_job(config: JobConfig) -> None:
+    if min(config.nodes, config.tasks_per_node, config.cpus_per_task) < 1 or config.gpus < 0:
+        raise ValueError("Nodes, tasks and CPUs must be positive. GPU count must be nonnegative.")
+    for key in ("partition", "account", "memory", "time", "nodelist", "exclude",
+                "job_name", "report_dir"):
+        value = getattr(config, key)
+        if value is None:
+            continue
+        if not value.strip() or any(c in value for c in "\r\n\x00"):
+            raise ValueError(f"{key} must be a nonempty, single-line value.")
+        if key not in ("job_name", "report_dir") and any(c.isspace() for c in value):
+            raise ValueError(f"{key} must not contain whitespace.")
+
+
+def directive_text(value: str) -> str:
+    # Slurm reads #SBATCH directly. Keep a path with spaces in one option.
+    if '"' in value or "\\" in value:
+        raise ValueError('Use a job name and log path without double quotes or backslashes.')
+    if any(ch.isspace() or ch in "#'" for ch in value):
+        return f'"{value}"'
+    return value
+
+
 def build_sbatch_script(config: JobConfig) -> str:
+    validate_job(config)
     nodelist_option = f"#SBATCH --nodelist={config.nodelist}\n" if config.nodelist else ""
     exclude_option = f"#SBATCH --exclude={config.exclude}\n" if config.exclude else ""
-    job_name_line = f"#SBATCH -J {config.job_name}\n" if config.job_name else ""
+    job_name_line = f"#SBATCH -J {directive_text(config.job_name)}\n" if config.job_name else ""
     return DEFAULT_SLURM_TEMPLATE.format(
         nodes=config.nodes,
         partition=config.partition,
@@ -273,9 +296,10 @@ def build_sbatch_script(config: JobConfig) -> str:
         tasks_per_node=config.tasks_per_node,
         cpus_per_task=config.cpus_per_task,
         memory=config.memory,
-        gpus=config.gpus,
+        gpu_line=f"#SBATCH --gres=gpu:{config.gpus}\n" if config.gpus else "",
         time=config.time,
-        report_dir=config.report_dir,
+        stdout_path=directive_text(os.path.join(config.report_dir, "%j.out")),
+        stderr_path=directive_text(os.path.join(config.report_dir, "%j.err")),
         nodelist_option=nodelist_option,
         exclude_option=exclude_option,
         job_name_line=job_name_line,
@@ -286,12 +310,12 @@ def build_sbatch_script(config: JobConfig) -> str:
 def generate_sbatch_script(config: JobConfig, script_dir: str) -> str:
     sbatch_script = build_sbatch_script(config)
 
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     script_name = f"job_{timestamp}.sbatch"
     script_path = os.path.join(os.getcwd(), script_dir, script_name)
 
     os.makedirs(os.path.dirname(script_path), exist_ok=True)
-    with open(script_path, "w", encoding="utf-8") as f:
+    with open(script_path, "x", encoding="utf-8") as f:
         f.write(sbatch_script)
     print(f"Generated sbatch script: {script_path}")
     return script_path
@@ -309,18 +333,19 @@ def submit_sbatch(script_path: str, report_dir: str) -> None:
         print(f"Stderr log: {stderr_log}")
         print(f"Monitor logs: tail -n 20 -f {stdout_log}")
     except subprocess.CalledProcessError as e:
-        print(f"Error submitting job: {e.stderr.strip()}")
+        raise RuntimeError(f"Error submitting job: {e.stderr.strip()}") from e
 
-def run_interactive(config: JobConfig) -> None:
+def interactive_command(config: JobConfig) -> List[str]:
+    validate_job(config)
     srun_cmd = [
         "srun",
         f"--partition={config.partition}",
         f"--account={config.account}",
-        f"-N {config.nodes}",
+        "-N", str(config.nodes),
         f"--ntasks-per-node={config.tasks_per_node}",
         f"--cpus-per-task={config.cpus_per_task}",
         f"--mem={config.memory}",
-        f"--gres=gpu:{config.gpus}",
+        *([f"--gres=gpu:{config.gpus}"] if config.gpus else []),
         f"--time={config.time}",
         "--pty",
         "bash"
@@ -329,8 +354,14 @@ def run_interactive(config: JobConfig) -> None:
         srun_cmd.insert(-2, f"--nodelist={config.nodelist}")
     if config.exclude:
         srun_cmd.insert(-2, f"--exclude={config.exclude}")
-    print(f"Starting interactive session with: {' '.join(srun_cmd)}")
-    subprocess.run(srun_cmd)
+    return srun_cmd
+
+
+def run_interactive(config: JobConfig) -> None:
+    command = interactive_command(config)
+    print(f"Starting interactive session with: {shlex.join(command)}")
+    subprocess.run(command, check=True)
+
 
 def highlight_value(
     value: str,
@@ -447,6 +478,13 @@ def resolve_job_config(
         or time is None
     )
 
+    if getattr(args, "offline", False):
+        required = {"--partition": partition, "--account": args.account,
+                    "--cpus-per-task": cpus_per_task, "--memory": memory,
+                    "--gpus": gpus, "--time": time}
+        missing = [key for key, value in required.items() if value is None]
+        if missing:
+            raise ValueError("Offline preview needs " + ", ".join(missing))
     if need_partition_data:
         try:
             partition_infos = query_partition_resources()
@@ -560,12 +598,18 @@ def resolve_job_config(
         raise RuntimeError(str(exc))
 
     command_parts: Sequence[str] = list(args.command or [])
+    if command_parts[:1] == ["--"]:
+        command_parts = command_parts[1:]
     interactive = args.interactive
     if not command_parts:
         interactive = True
     elif len(command_parts) == 1 and command_parts[0].strip() == "bash":
         interactive = True
 
+    if not account:
+        raise ValueError("Provide --account. No default account was found.")
+    if interactive and command_parts and command_parts != ["bash"]:
+        raise ValueError("Choose --interactive for a shell or supply a batch command, not both.")
     config = JobConfig(
         nodes=int(nodes),
         partition=str(partition),
@@ -619,7 +663,10 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Directory to store generated sbatch scripts (default: {DEFAULT_SCRIPT_DIR})",
     )
     parser.add_argument("-i", "--interactive", action="store_true", help="Force an interactive srun session")
-    parser.add_argument("--dry-run", action="store_true", help="Show the sbatch script without submitting")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Preview sbatch or srun without submitting or prompting")
+    parser.add_argument("--offline", action="store_true",
+                        help="Preview only. Skip saved defaults and all Slurm queries.")
     parser.add_argument(
         "-d", "--defaults",
         action="store_true",
@@ -642,8 +689,15 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
 
-    defaults = load_user_defaults()
-
+    preview = args.dry_run or args.offline
+    if args.command[:1] != ["--"] and any(
+        arg in ("--dry-run", "--offline") for arg in args.command
+    ):
+        parser.error("Put --dry-run or --offline before the command. Use -- before a command "
+                     "that accepts its own preview flags.")
+    if preview and args.save_defaults:
+        parser.error("A preview cannot be combined with --save-defaults")
+    defaults = {} if args.offline else load_user_defaults()
     if args.save_defaults:
         updates = collect_default_updates(args)
         if updates:
@@ -653,39 +707,29 @@ def main() -> None:
         return
 
     try:
-        config, auto_fields, default_fields, script_dir = resolve_job_config(
-            args, defaults, use_defaults=args.defaults
+        config, auto, saved, script_dir = resolve_job_config(
+            args, defaults, use_defaults=args.defaults or preview
         )
-    except RuntimeError as exc:
-        print(f"Error: {exc}")
-        return
-
-    mode = "Interactive" if config.interactive else "Batch"
-
-    if config.interactive:
-        print_job_summary(config, auto_fields, default_fields, mode)
-        run_interactive(config)
-        return
-
-    if args.dry_run:
-        try:
-            script_content = build_sbatch_script(config)
-        except ValueError as exc:
-            print(f"Error: {exc}")
+        mode = "Interactive" if config.interactive else "Batch"
+        if preview:
+            content = (shlex.join(interactive_command(config)) if config.interactive
+                       else build_sbatch_script(config))
+            print_job_summary(config, auto, saved, mode)
+            print("\nPreview only. No job submitted.\n")
+            print(content)
             return
-        print_job_summary(config, auto_fields, default_fields, mode)
-        print("\nDry run enabled – sbatch script preview:\n")
-        print(script_content)
-        return
 
-    try:
+        if config.interactive:
+            print_job_summary(config, auto, saved, mode)
+            run_interactive(config)
+            return
+
         script_path = generate_sbatch_script(config, script_dir)
-    except ValueError as exc:
-        print(f"Error: {exc}")
-        return
+        print_job_summary(config, auto, saved, mode, script_path=script_path)
+        submit_sbatch(script_path, config.report_dir)
+    except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
+        parser.error(str(exc))
 
-    print_job_summary(config, auto_fields, default_fields, mode, script_path=script_path)
-    submit_sbatch(script_path, config.report_dir)
 
 if __name__ == "__main__":
     main()

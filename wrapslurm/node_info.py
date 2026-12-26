@@ -290,8 +290,8 @@ def display_nodes(nodes, slots=8, show_job_ids=True):
     for i in range(max_slots):
         titles.append(f" #{i+1} ")
     
-    # Add %CPU column at the end
-    titles.append("%CPU")
+    # Add raw CPU load column at the end
+    titles.append("CPULoad")
 
     rows = []
     for node in nodes:
@@ -350,7 +350,7 @@ def display_nodes(nodes, slots=8, show_job_ids=True):
         while len(gpu_slots) < max_slots:
             gpu_slots.append("")
         
-        # Format CPU load percentage
+        # Format CPU load
         cpu_load_str = f"{cpu_load:.2f}"
         
         rows.append([
@@ -446,7 +446,7 @@ def show_job_detail(job_id):
 
 def main():
     """
-    Entry point for the 'winfo' command.
+    Entry point for the 'wi' command.
     """
     parser = argparse.ArgumentParser(
         description="Display SLURM node information with GPU usage and job IDs."

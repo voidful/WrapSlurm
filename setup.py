@@ -16,7 +16,7 @@ setup(
         "termcolor",
         "questionary",
     ],
-    python_requires=">=3.6",
+    python_requires=">=3.8",
     entry_points={
         "console_scripts": [
             "wi = wrapslurm.node_info:main",

@@ -1,6 +1,40 @@
 # WrapSlurm
 
-WrapSlurm is a powerful and user-friendly wrapper for SLURM job management, designed to simplify job submission, resource querying, log monitoring, and cancellation in SLURM environments. With a suite of commands like `wrun`, `wlog`, `wqueue`, `winfo`, and `wk`, WrapSlurm enhances productivity for researchers and engineers working in high-performance computing (HPC) clusters.
+WrapSlurm previews, submits and monitors Slurm jobs.
+
+## Preview a job without a cluster
+
+From this checkout, run the following with Python 3.8+ before installing
+anything. `--offline` only previews the job. It skips cluster queries,
+saved defaults and prompts. It creates no scripts or log directories.
+
+```sh
+python -m wrapslurm.job_runner --offline \
+  --partition gpu --account demo --nodes 1 --cpus-per-task 4 \
+  --memory 16G --gpus 2 --time 00:20:00 \
+  python "my train.py" --data "tiny samples/train 01.csv"
+```
+
+Check that the summary shows `python 'my train.py' --data 'tiny samples/train 01.csv'`
+and the script requests `#SBATCH --gres=gpu:2`. GPUs are per node.
+The final `bash -lc` line has nested quotes to pass the entire command as
+one argument. The two paths remain separate single arguments to Python.
+
+After installing this checkout, use `wr` in place of `python -m wrapslurm.job_runner`.
+Put wrapper options before the command. To pass a trainer's own `--dry-run`
+flag, use a delimiter, e.g. `wr --dry-run -- python train.py --dry-run`.
+
+| Mode | Reads saved defaults | Queries missing cluster settings | Starts a job |
+| --- | --- | --- | --- |
+| `--offline` | No | No | No |
+| `--dry-run` | Yes | If needed | No |
+| Normal submission | Yes | If needed | Yes |
+
+Both previews skip questions. Omitting the command or using `--interactive`
+previews the [srun command](https://slurm.schedmd.com/srun.html).
+A batch preview shows the [sbatch script](https://slurm.schedmd.com/sbatch.html).
+Check local resource limits separately. Invalid or missing parameters return
+a nonzero exit status.
 
 ---
 
@@ -32,15 +66,15 @@ WrapSlurm is a powerful and user-friendly wrapper for SLURM job management, desi
 
 ## Installation
 
-WrapSlurm is available on PyPI and can be installed using pip:
+To use the offline preview with the installed commands, install this checkout.
 
 ```bash
-pip install wrapslurm
+python -m pip install .
 ```
 
 ### Post-Installation Notes
 
-If the scripts `wrun`, `wlog`, `wqueue`, `winfo`, and `wk` are installed in a directory not included in your system's `PATH` (e.g., `~/.local/bin`), you may need to update your `PATH` environment variable:
+If the scripts `wr`, `wl`, `wq`, `wi`, and `wk` are installed in a directory not included in your system's `PATH` (e.g., `~/.local/bin`), you may need to update your `PATH` environment variable:
 
 1. Add the following line to your shell configuration file (`~/.bashrc` or `~/.zshrc`):
 
@@ -58,7 +92,7 @@ If the scripts `wrun`, `wlog`, `wqueue`, `winfo`, and `wk` are installed in a di
 
 ## Usage
 
-### 1. **Submit a Job (`wrun`)**
+### 1. **Submit a Job (`wr`)**
 
 #### Basic Usage:
 Submit a script with auto-detected resources:
@@ -66,8 +100,6 @@ Submit a script with auto-detected resources:
 ```bash
 wr ./train_script.py --epochs 10
 ```
-`wr` now shows a colorized summary of the resources that will be requested, including values auto-detected from `sinfo` and those loaded from saved defaults.
-
 `wr` now shows a colorized summary of the resources that will be requested, including values auto-detected from `sinfo` and those loaded from saved defaults.
 
 #### Specify Resources:
@@ -119,9 +151,9 @@ Dry runs print the exact `sbatch` script so you can review the environment setup
 
 ---
 
-### 2. **Monitor Logs (`wlog`)**
+### 2. **Monitor Logs (`wl`)**
 
-`wlog` streams SLURM output with `tail -n 20 -f` so you can follow job progress without the extra load from `watch`.
+`wl` streams SLURM output with `tail -n 20 -f` so you can follow job progress without the extra load from `watch`.
 
 Logs are written to `./slurm-report/%j.out` and `./slurm-report/%j.err` by default.
 
@@ -164,12 +196,12 @@ All options are forwarded to `scancel`, so you can combine them as needed.
 
 ---
 
-### 4. **View Job Queue (`wqueue`)**
+### 4. **View Job Queue (`wq`)**
 
 Display the job queue in a table format:
 
 ```bash
-wqueue
+wq
 ```
 
 #### Filter or split GPU vs. CPU-only jobs:
@@ -185,21 +217,21 @@ supported. Run `wq --help` for the full list of options.
 
 ---
 
-### 5. **Query Node Resources (`winfo`)**
+### 5. **Query Node Resources (`wi`)**
 
 #### Basic Usage:
 ```bash
-winfo
+wi
 ```
 
 #### Include Down or Drained Nodes:
 ```bash
-winfo --include-down
+wi --include-down
 ```
 
-#### Display GPU Usage Graph:
+#### Show at least four GPU slots (graph is included by default):
 ```bash
-winfo --graph
+wi --slots 4
 ```
 
 ---

@@ -1,4 +1,3 @@
-import builtins
 import wrapslurm.node_info as ni
 
 SAMPLE_NODE = """NodeName=hgpn02 Arch=x86_64 CoresPerSocket=16
@@ -21,8 +20,9 @@ def test_parse_node_data():
 
 def test_display_nodes_graph(capsys):
     node = ni.parse_node_data(SAMPLE_NODE)
-    ni.display_nodes([node], graph=True)
+    ni.display_nodes([node], show_job_ids=False)
     captured = capsys.readouterr().out
     assert "hgpn02" in captured
-    assert "CPUld" in captured
+    assert "CPULoad" in captured and "20.00" in captured
+    assert "4/8" in captured and "#8" in captured
     assert "#" in captured

@@ -5,7 +5,7 @@ def main():
     print("-" * 50)
     
     commands = [
-        ("wr", "Run/Submit jobs (Smart wrapper for sbatch)", "wr [script] [flags]"),
+        ("wr", "Run/Submit jobs (Smart wrapper for sbatch)", "wr [flags] [--] [command ...]"),
         ("wl", "Log monitor (Tail latest job log)", "wl [flags]"),
         ("wk", "Kill/Cancel jobs (Smart wrapper for scancel)", "wk [job_id] [flags]"),
         ("wq", "Queue view (Prettified squeue)", "wq [--gpu|--cpu|--split] [job_id]"),

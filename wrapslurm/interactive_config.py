@@ -1,5 +1,6 @@
 """Interactive terminal UI for selecting SLURM job parameters."""
 
+import sys
 from typing import Dict, List, Optional
 
 try:
@@ -311,4 +312,4 @@ def prompt_missing_params(
 
 def is_interactive_available() -> bool:
     """Check if interactive mode is available."""
-    return QUESTIONARY_AVAILABLE
+    return QUESTIONARY_AVAILABLE and sys.stdin.isatty() and sys.stdout.isatty()
