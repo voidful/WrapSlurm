@@ -8,7 +8,7 @@ import shlex
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 try:  # pragma: no cover - optional dependency used for rich tables
     from terminaltables import AsciiTable
@@ -261,9 +261,18 @@ def query_partition_resources() -> Dict[str, PartitionInfo]:
             )
     return partitions
 
+
+def validate_resource_counts(config: Union[JobConfig, argparse.Namespace]) -> None:
+    """Validate explicit CLI counts before side effects and resolved defaults at submission."""
+    for name, minimum in (("nodes", 1), ("tasks_per_node", 1), ("cpus_per_task", 1), ("gpus", 0)):
+        value = getattr(config, name)
+        if value is not None and value < minimum:
+            option = "--" + name.replace("_", "-")
+            raise ValueError(f"{option} must be >= {minimum} (got {value})")
+
+
 def validate_job(config: JobConfig) -> None:
-    if min(config.nodes, config.tasks_per_node, config.cpus_per_task) < 1 or config.gpus < 0:
-        raise ValueError("Nodes, tasks and CPUs must be positive. GPU count must be nonnegative.")
+    validate_resource_counts(config)
     for key in ("partition", "account", "memory", "time", "nodelist", "exclude",
                 "job_name", "report_dir"):
         value = getattr(config, key)
@@ -631,8 +640,14 @@ def resolve_job_config(
     return config, auto_fields, default_fields, script_dir
 
 
+class JobParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        # Keep the failing option visible on narrow terminals. --help has the full usage.
+        self.exit(2, f"error: {message}\nSee {self.prog} --help for job options.\n")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = JobParser(
         description="Submit and manage SLURM jobs with sensible defaults and friendly output.",
     )
     parser.add_argument("-N", "--nodes", type=int, help="Number of nodes to request")
@@ -689,6 +704,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    try:
+        validate_resource_counts(args)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     preview = args.dry_run or args.offline
     if args.command[:1] != ["--"] and any(

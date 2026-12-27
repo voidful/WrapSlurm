@@ -22,6 +22,11 @@ one argument. The two paths remain separate single arguments to Python.
 
 The summary reports the requested GPUs per node and across all nodes. For example, `-N 2 -G 2` requests four GPUs in total. A preview does not reserve them.
 
+Use `-G 0` for a CPU-only job. Nodes, tasks per node and CPUs per task
+must each be at least 1. Invalid counts stop the command with exit code 2
+before cluster queries or changes to saved defaults. The first line names
+the option and the rejected value. Use `--help` for the full option list.
+
 After installing this checkout, use `wr` in place of `python -m wrapslurm.job_runner`.
 Put wrapper options before the command. To pass a trainer's own `--dry-run`
 flag, use a delimiter, e.g. `wr --dry-run -- python train.py --dry-run`.

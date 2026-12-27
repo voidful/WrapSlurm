@@ -77,3 +77,35 @@ def test_requested_gpu_totals(monkeypatch, capsys, nodes, gpus):
         assert f"#SBATCH --gres=gpu:{gpus}" in output
     else:
         assert "--gres" not in output
+
+
+@pytest.mark.parametrize("mode", ["--offline", "--dry-run", "--save-defaults"])
+@pytest.mark.parametrize("flag,value,option", [
+    ("-G", "-1", "--gpus"),
+    ("-N", "0", "--nodes"),
+    ("-c", "0", "--cpus-per-task"),
+    ("-n", "-3", "--tasks-per-node"),
+])
+def test_count_errors_precede_defaults_and_queries(monkeypatch, capsys, mode, flag, value, option):
+    monkeypatch.setenv("COLUMNS", "42")
+    monkeypatch.setattr(runner, "load_user_defaults", Mock(side_effect=AssertionError("read defaults")))
+    with pytest.raises(SystemExit) as stop:
+        invoke(monkeypatch, [mode, flag, value])
+    assert stop.value.code == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    first = captured.err.splitlines()[0]
+    assert option in first and value in first
+    assert "--help" in captured.err
+
+
+def test_child_count_flags_are_not_wrapper_options(monkeypatch, capsys):
+    invoke(monkeypatch, ["--offline", *FLAGS, "--", "train", "--nodes", "0", "-G", "-1"])
+    assert "train --nodes 0 -G -1" in capsys.readouterr().out
+
+
+def test_save_zero_gpus_is_allowed(monkeypatch):
+    save = Mock()
+    monkeypatch.setattr(runner, "save_user_defaults", save)
+    invoke(monkeypatch, ["--save-defaults", "--gpus", "0"])
+    save.assert_called_once_with({"gpus": 0})
