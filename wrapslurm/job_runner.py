@@ -410,7 +410,8 @@ def print_job_summary(
             ),
         ),
         ("Memory", highlight_value(config.memory, "memory", auto_fields, default_fields)),
-        ("GPUs", highlight_value(config.gpus, "gpus", auto_fields, default_fields)),
+        ("GPUs per node", highlight_value(config.gpus, "gpus", auto_fields, default_fields)),
+        ("Total GPUs", str(config.gpus * config.nodes)),
         ("Time", highlight_value(config.time, "time", auto_fields, default_fields)),
         ("Command", config.command_for_display()),
     ]

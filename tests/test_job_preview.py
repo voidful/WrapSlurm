@@ -1,4 +1,5 @@
 """Scheduler calls are replaced, even for the interactive preview path."""
+import re
 import shlex
 import sys
 from unittest.mock import Mock
@@ -64,3 +65,15 @@ def test_errors(monkeypatch, args):
 def test_cpu_only(monkeypatch, capsys):
     invoke(monkeypatch, ["--offline", *FLAGS, "-G", "0", "python", "train.py"])
     assert "--gres" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("nodes,gpus", [(2, 2), (3, 0), (4, 3)])
+def test_requested_gpu_totals(monkeypatch, capsys, nodes, gpus):
+    invoke(monkeypatch, ["--offline", *FLAGS, "-N", str(nodes), "-G", str(gpus), "python", "train.py"])
+    output = capsys.readouterr().out
+    assert re.search(rf"GPUs per node\D+{gpus}\b", output)
+    assert re.search(rf"Total GPUs\D+{nodes * gpus}\b", output)
+    if gpus:
+        assert f"#SBATCH --gres=gpu:{gpus}" in output
+    else:
+        assert "--gres" not in output
