@@ -2,6 +2,8 @@
 
 WrapSlurm previews, submits and monitors Slurm jobs.
 
+[Python package](setup.py) · [Dependencies](requirements.txt) · [Tests](tests)
+
 ## Preview a job without a cluster
 
 From this checkout, run the following with Python 3.8+ before installing
